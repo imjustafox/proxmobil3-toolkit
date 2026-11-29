@@ -225,6 +225,19 @@ Write BGRX directly, or use an fbdev library.
 Grab the screen with `ssh root@... 'cat /dev/fb0' > fb.raw`, then read it as
 800x480, stride 3200, byte order B,G,R,X.
 
+With nx stopped, fbcon owns fb0 and its console blank timer runs. nx is Qt 4.8.7
+QWS. Qt's linuxfb driver writes `ESC[9;0]` (blanking off) to the tty on open and
+`ESC[9;15]` on close, so stopping nx leaves `consoleblank=900`. No keyboard resets
+the timer, so fbcon blanks fb0 15 minutes later.
+
+- Symptom: the panel goes black with the backlight lit. Linux keeps running, and
+  frames written to fb0 stay invisible.
+- Unblank: `printf '\033[13]' > /dev/tty1`.
+- Disable the timer: `printf '\033[9;0]' > /dev/tty1`. `nx-stop` does this.
+- `consoleblank=0` on the kernel command line covers boot only.
+- `/sys/class/graphics/fb0/blank` reads empty on this kernel, so it cannot show the
+  blank state. Unblanking through that file restarts the timer.
+
 There is no touchscreen. `/dev/input` and `/proc/bus/input/devices` are empty, no
 touch driver loads, no touch controller answers on any I2C bus, and the DTB has no
 touch node. The `QWS_MOUSE_PROTO=tslib:event0` in nx.service is INIT's generic
