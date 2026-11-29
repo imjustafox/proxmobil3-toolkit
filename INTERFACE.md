@@ -88,11 +88,11 @@ Recipe (what `tap_demo.py` does: the keyless listen):
    enables, `0xAA`, `0xE8` cert read) interrupts its autonomous scan.
 3. Send a `0x04` status frame about once a second so the reader does not go idle.
 4. Read the pushed card frames. With no card types enabled, every card arrives as
-   `0xBE` (UnhandledCard) carrying the 7-byte UID. The UID starts at the first
-   `0x04` byte in the payload (NXP cards begin with `0x04`). Gate on the frame
-   `type == 0xBE`, not on "a `0x04` byte appeared." The `0xD1` status and `0xED`
-   log frames also contain `0x04` bytes, and anchoring on the byte instead of the
-   frame type yields phantom card reads. That bug was hit and fixed here.
+   `0xBE` (UnhandledCard) carrying the UID at a fixed offset (layout in
+   `docs/reversing-nx.md`). Gate on the frame `type == 0xBE`, not on "a `0x04`
+   byte appeared." The `0xD1` status and `0xED` log frames also contain `0x04`
+   bytes, and anchoring on the byte instead of the frame type yields phantom card
+   reads. That bug was hit and fixed here.
 
 Verified continuous: 74 reads of 5 different cards streaming from 55 s to 242 s of
 uptime without a gap. Start the reader loop at boot and keep the keepalive going.
@@ -120,6 +120,14 @@ Reading stored fare data beyond the UID needs the card's application keys. A
 transit card like ORCA returns its UID freely, but its value is behind the
 consortium's DESFire keys, which this unit does not hold. The reader logs
 `transceive error on desf cmd 0x6E` and moves on.
+
+A dual-mode DESFire/EMV card is a dead end. It presents ISO14443-4 (ISO-DEP), so
+the base scan routes it to the handled path instead of `0xBE`: no UID frame and no
+read frame. The reader's controller state walks `10`, `15`, `1c`, and the cVEND
+app crashes and restarts mid-tap. The EMV applet needs an EMVCo config the unit
+does not have, and `0xB4` APDUProx never reaches the card (every DeviceSelect value
+returns `0x70`). ChargePoint ISO14443-4A cards (class `0x02`) do arrive as `0xBE`
+with a readable serial.
 
 ### Telling cards apart without keys
 

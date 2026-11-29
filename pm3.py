@@ -407,6 +407,21 @@ def _find_uid(d: bytes):
     return None
 
 
+def parse_card_be(d: bytes):
+    """Decode a 0xBE UnhandledCard payload to hex strings {uid, atqa, sak, ats}.
+
+    Fixed-offset layout, see docs/reversing-nx.md."""
+    if len(d) < 20:
+        return None
+    atqa = int.from_bytes(d[18:20], "little")
+    n = {0: 4, 1: 7, 2: 10}.get((atqa >> 6) & 3)  # ISO14443-3 UID size bits
+    if n is None:
+        return None
+    sak = f"{d[20]:02x}" if len(d) > 20 else ""
+    ats = d[21:21 + d[21]].hex() if len(d) > 21 else ""
+    return {"uid": d[18 - n:18].hex(), "atqa": f"{atqa:04x}", "sak": sak, "ats": ats}
+
+
 def decode_event(f):
     """Human-readable gloss for reader->host frames seen in practice."""
     t, d = f["type"], f["data"]
@@ -419,8 +434,15 @@ def decode_event(f):
         if d[:1] == b"\x01":
             return "CARD OUT"
     if t == 0xBE:  # UnhandledCard: UID present even for non-enabled card types
-        uid = _find_uid(d)
-        return "UNHANDLED card uid=" + uid if uid else "UNHANDLED card " + d.hex()
+        p = parse_card_be(d)
+        if not p:
+            return "UNHANDLED card " + d.hex()
+        out = f"UNHANDLED card uid={p['uid']} atqa={p['atqa']}"
+        if p["sak"]:
+            out += f" sak={p['sak']}"
+        if p["ats"]:
+            out += f" ats={p['ats']}"
+        return out
     if t in (0xB1, 0xB9):  # 14443A / DESFire card read (UID at offset 2)
         uid = _find_uid(d)
         return ("14443A" if t == 0xB1 else "DESFire") + " card uid=" + (uid or d.hex())

@@ -88,9 +88,10 @@ def main():
                 # frames carry 0x04 bytes too and would phantom-read (see INTERFACE.md, NFC).
                 if not f or f["type"] != 0xBE:
                     continue
-                uid = pm3._find_uid(f["data"])
-                if not uid:
+                p = pm3.parse_card_be(f["data"])
+                if not p:
                     continue
+                uid = ":".join(p["uid"][i:i+2].upper() for i in range(0, len(p["uid"]), 2))
                 # debounce: same card within 2s is one tap
                 if uid == last_uid and time.time() - last_t < 2.0:
                     continue
