@@ -266,8 +266,16 @@ Backlight has no `/sys/class/backlight` entry and no `pwm-backlight` node; the
 three i.MX PWM channels are unused. The PIC32 drives the panel instead. Value
 `0x4030` is the brightness at ambient 0 and `0x4031` the brightness at ambient
 10000, both 0..10000; `0x500b` is the ambient reading. Set both to the same value
-for fixed brightness, or max above min for automatic. To clear the screen to
-black, write zeros to fb0; `./pm3.py blank-screen` does that.
+for fixed brightness, or max above min for automatic. `./pm3.py brightness <n>`
+pins both to a fixed level; bare `./pm3.py brightness` reads min/max/ambient. In a
+dim room the auto curve drops the panel near-dark, which looks like the screen
+turning off. Values reset on power-cycle. nx writes them once at startup
+(`BackLightStartup()` in `opscript.nxs`: min 100, max 15000, above the 10000 that
+its `BackLightFull()` writes), and they stay after nx stops. nx has no idle
+dimming on this unit (its idle-backlight parameters 50332/50333 are unset), so
+only the ambient reading brightens the panel. At ambient 10 that curve gives
+about 115, near black. To clear the screen to black, write zeros to fb0;
+`./pm3.py blank-screen` does that.
 
 ## Audio and buzzer
 
