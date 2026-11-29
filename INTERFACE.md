@@ -269,13 +269,14 @@ verified bit by bit against the opened reader board:
 
 So it is a four-LED left-to-right status row (the two left are green-only, the two
 right are bi-color green/amber and green/red) plus the two-segment logo.
-`s.send(0x20, struct.pack(">I", 0x0f))` lights all four green. `0x00` clears. The
-firmware also drives these during RF activity, so a host write holds only until
-the firmware next updates them. Drive them from a loop if you want them steady.
-The upper three bytes of the u32 are inert. Sweeping all 32 bits showed the eight
-LEDs live entirely in the low byte, with no brightness/blink/PWM field above it. An
-earlier "no change in any format" note was wrong; it was an artifact of reader
-state, with nx holding the port.
+`s.send(0x20, struct.pack(">I", 0x0f))` lights all four green; `0x00` clears. The
+payload must be the full u32: a shorter frame is ignored. A landed write latches
+until changed, but a single frame is sometimes dropped on a fresh link, so send it
+a few times (`./pm3.py leds <nfc|off|hex>` does). nx overrides the LEDs while it
+handles cards, so set them with nx stopped. The upper three bytes of the u32 are
+inert. Sweeping all 32 bits showed the eight LEDs live entirely in the low byte,
+with no brightness/blink/PWM field above it. An earlier "no change in any format"
+note was wrong; it was an artifact of reader state, with nx holding the port.
 
 nx's own `led`/`ledseq`/`ledtest` shell commands also exist, but they sit behind
 its remote shell on `localhost:26`, which needs a maintenance password that is not
