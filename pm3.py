@@ -15,6 +15,8 @@ import argparse
 import atexit
 import binascii
 import os
+import re
+import select
 import struct
 import subprocess
 import sys
@@ -265,6 +267,101 @@ def cmd_beep(args):
     with SshSerial(CVEND_TTY) as s:
         s.send(0x22, struct.pack(">HH", args.freq, args.ms))
         time.sleep(args.ms / 1000 + 0.2)
+
+
+BARCODE_TTY = "/dev/ttyUSB0"
+
+# AIM ID (ISO/IEC 15424) code character -> name, for the ] prefix in --all mode.
+AIM_NAMES = {"A": "Code 39", "B": "Telepen", "C": "Code 128", "E": "UPC/EAN", "F": "Codabar",
+             "G": "Code 93", "H": "Code 11", "I": "Interleaved 2of5", "K": "Code 16K",
+             "L": "PDF417", "M": "MSI", "O": "Codablock", "P": "Plessey", "Q": "QR Code",
+             "T": "Code 49", "U": "MaxiCode", "X": "unknown", "d": "Data Matrix",
+             "e": "GS1 DataBar", "h": "Han Xin", "z": "Aztec"}
+
+
+def _scanner_send(p, cmd):
+    p.stdin.write(cmd.encode() + b"\r\n")
+    p.stdin.flush()
+    time.sleep(0.05)
+
+
+def _scanner_read(p, until, timeout):
+    out = b""
+    deadline = time.time() + timeout
+    while until not in out and time.time() < deadline:
+        if select.select([p.stdout], [], [], 0.05)[0]:
+            chunk = os.read(p.stdout.fileno(), 4096)
+            if not chunk:
+                break
+            out += chunk
+    return out
+
+
+def _scanner_enable_all_plan(p):
+    """Commands to turn on AIM ID and every disabled symbology (P, unsaved), and their undo."""
+    _scanner_send(p, "CFG")
+    cfg = _scanner_read(p, b"</CFG>", 5).decode(errors="replace")
+    if "</CFG>" not in cfg:
+        sys.exit("no CFG reply from the scanner")
+    off = re.findall(r'<(\w+) EN="0"', re.search(r"<SY>(.*?)</SY>", cfg).group(1))
+    on, undo = [f"SY{c}PEN1" for c in off], [f"SY{c}PEN0" for c in off]
+    if re.search(r'<OP [^>]*\bAS="0"', cfg):
+        on.append("CDOPPAS1")
+        undo.append("CDOPPAS0")
+    return on, undo
+
+
+def cmd_barcode(args):
+    # Raw FTDI port, not IPP: a scan arrives as bytes with no delimiter, so flush
+    # the buffer after an idle gap. nx owns the port when running; stop it first.
+    t = BARCODE_TTY
+    cmd = (f"stty -F {t} 115200 cs8 -cstopb -parenb -ixon raw -echo && "
+           f"(cat {t} & CATPID=$!; cat > {t}; kill $CATPID)")
+    # Own session so Ctrl-C reaches only us and the undo below can still be sent.
+    p = subprocess.Popen(["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                          "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
+                          f"root@{HOST}", cmd],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+                         start_new_session=True)
+    undo = []
+    eof = False
+    try:
+        if args.all:
+            on, undo = _scanner_enable_all_plan(p)
+            for c in on:
+                _scanner_send(p, c)
+        print("scan a barcode (Ctrl-C to quit) ...", flush=True)
+        buf = b""
+        while True:
+            if select.select([p.stdout], [], [], 0.05)[0]:
+                chunk = os.read(p.stdout.fileno(), 4096)
+                if not chunk:
+                    eof = True
+                    break
+                buf += chunk
+            elif buf:
+                s = buf.decode(errors="replace")
+                buf = b""
+                if s.startswith("Cmd "):  # scanner reply to a command, not a scan
+                    print(s.strip(), file=sys.stderr, flush=True)
+                    continue
+                if args.all and s.startswith("]") and len(s) >= 3:
+                    s = f"[{AIM_NAMES.get(s[1], s[:3])}] {s[3:]}"
+                print(s, flush=True)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if not eof:
+            for c in undo:
+                _scanner_send(p, c)
+            p.stdin.close()
+        try:
+            rc = p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p.terminate()
+            rc = p.wait()
+    if eof:
+        sys.exit(f"scanner link closed (ssh exit {rc})")
 
 
 def _find_uid(d: bytes):
@@ -621,6 +718,9 @@ def main():
     p.add_argument("--freq", type=int, default=2000, help="frequency in Hz (default 2000; ~2700 is loudest)")
     p.add_argument("--ms", type=int, default=200, help="duration in milliseconds (default 200)")
     p.set_defaults(fn=cmd_beep)
+    p = sp.add_parser("barcode", help="read the ttyUSB0 barcode scanner (raw; nx must be stopped)")
+    p.add_argument("--all", action="store_true", help="turn on AIM ID and every symbology, label each scan by type, and restore both on exit")
+    p.set_defaults(fn=cmd_barcode)
     p = sp.add_parser("play", help="play a WAV through the Line-Out speaker (enables the PIC32 power amp first; no nx needed)")
     p.add_argument("file", help="local .wav file (copied to the unit, then aplay'd)")
     p.add_argument("--no-amp", action="store_true",
