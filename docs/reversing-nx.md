@@ -93,6 +93,20 @@ key-fetch gating and drove nx fully in service offline.
 unstripped sibling's symbols and strings gave the shared JSON schema and HTTP
 routes for free.
 
+### 9. The parameter table
+
+`NxParam.dat` in the `.p72` parameter archive lists parameter ids and values with
+no names. The names are in `NxProx`: a table of 36-byte entries, little-endian
+32-bit words `{id, default, ?, min, max, type, ptr, description, 0}`. Find a
+description string's address, search the binary for that pointer, and the id sits
+seven words before it. That is how 10017 "Watchdog time" and the other watchdog and
+backlight parameters in `INTERFACE.md` were identified.
+
+To find the code that uses a string, disassemble as Thumb-2
+(`objdump -d --triple=thumbv7a-linux-gnueabihf NxProx`). The binary loads string
+addresses with `movw`/`movt` pairs, not literal pools, so match the pair's halves
+against the string's address.
+
 ## Two gotchas
 
 - Run nx under systemd, not by hand. A hand-launched copy holds the hardware,

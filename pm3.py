@@ -597,16 +597,17 @@ def cmd_play(args):
 # --- system ----------------------------------------------------------------
 
 def cmd_nx_stop(args):
-    # Ask nx to disable the watchdog first, while nx is still running and owns
-    # the PIC32 port. If this is interrupted, the unit is either still running nx
-    # or already has the watchdog off. The IPP write below is a fallback and is
-    # only opened after nx has stopped.
+    # The stop leaves 60 s armed, so the IPP write below is what disables the watchdog.
     # The ESC[9;0] undoes the 15-min console blank Qt arms on exit (INTERFACE.md).
-    rc = ssh("NxExe watchdog 0 2>/dev/null; systemctl stop nx; systemctl stop init-abtproxy; r=$?; "
+    rc = ssh("systemctl stop nx; systemctl stop init-abtproxy; r=$?; "
              "printf '\\033[9;0]' > /dev/tty1; exit $r")
     with SshSerial(PIC32_TTY) as s:
-        s.request(0x04, struct.pack(">HH", 0x4003, 0))  # ValueWrite watchdog timeout = 0
-    sys.exit(rc)
+        time.sleep(0.4)  # let the serial bridge come up; the first frame can drop
+        for _ in range(3):
+            s.request(0x04, struct.pack(">HH", 0x4003, 0), timeout=1.0)  # ValueWrite watchdog timeout = 0
+            if pic_read(s, 0x4003) == 0:
+                sys.exit(rc)
+    sys.exit("watchdog 0x4003 is still armed; the unit reboots within 60 s")
 
 
 def cmd_nx_start(args):

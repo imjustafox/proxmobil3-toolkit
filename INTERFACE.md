@@ -398,6 +398,23 @@ systemd feeds through its `RuntimeWatchdogSec` setting. systemd keeps feeding it
 long as it runs, so stopping nx does not trip it. Only the external PIC32 watchdog
 bites when nx stops, which is why `watchdog 0` is the one you need.
 
+nx drives the PIC32 watchdog from three parameters in `NxParam.dat` (inside the
+`.p72` parameter archive; values on this unit): 10017 "Watchdog time" = 60, 10018
+"Watchdog time after application shutdown" = 250, 10041 "Boot watchdog time" =
+255. On start it writes `0x4003` = 60 and logs `Watchdog started (60s)` to the
+journal. It feeds by rewriting `0x4003` with the same value; there is no separate
+kick key. 10041 = 255 means nx never writes the boot timeout `0x4004`, which reads
+60 here. Per the disassembly, nx feeds every third of the timeout, writes 10018 on
+its own shutdown path, and with 10017 = 0 writes `0x4003` = 0 and never feeds.
+None of those three was seen live, and `0x4000` reads a constant 20 whether the
+watchdog is armed or not.
+
+`systemctl stop nx` leaves the last value (60 s) armed, so the unit reboots a
+minute later unless you write 0. `NxExe watchdog 0` does not help while nx runs:
+NxExe opens the PIC32 itself, finds the port held, prints `PIC write error (set
+timeout failed)`, and exits 1. Write 0 over IPP after nx has stopped, as
+`./pm3.py nx-stop` does.
+
 The PIC32 is a PIC32MX795, per nx's `spic/pic32mx795` driver. Firmware identity
 (keys `c000`/`c001`): app `PROXmobil3 PIC32 / PM3-P32` rev 0.20 (Apr 2017),
 bootloader `PROXmobil3-Bootloader / PM3-BL` rev 1.1 (Sep 2016), copyright INIT
