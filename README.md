@@ -151,8 +151,9 @@ default address in the script.
 - `blank-screen` stops the fbcon cursor from blinking and writes zeros to
   `/dev/fb0`. The screen stays black until something redraws it. `nx-start`
   redraws the stock UI.
-- `nx-stop` asks nx to disable the PIC32 watchdog, then stops nx and abtproxy. It
-  writes the watchdog value over IPP afterward as a fallback.
+- `nx-stop` stops nx and abtproxy, then writes watchdog 0 over IPP and reads it
+  back, exiting non-zero if it is still armed (see `INTERFACE.md`, PIC32). It also
+  turns off the console blank timer nx arms on exit.
 - `nx-start` starts abtproxy and then the stock nx UI. Expect the validator screen
   and possibly a startup beep.
 

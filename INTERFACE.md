@@ -225,6 +225,19 @@ Write BGRX directly, or use an fbdev library.
 Grab the screen with `ssh root@... 'cat /dev/fb0' > fb.raw`, then read it as
 800x480, stride 3200, byte order B,G,R,X.
 
+With nx stopped, fbcon owns fb0 and its console blank timer runs. nx is Qt 4.8.7
+QWS. Qt's linuxfb driver writes `ESC[9;0]` (blanking off) to the tty on open and
+`ESC[9;15]` on close, so stopping nx leaves `consoleblank=900`. No keyboard resets
+the timer, so fbcon blanks fb0 15 minutes later.
+
+- Symptom: the panel goes black with the backlight lit. Linux keeps running, and
+  frames written to fb0 stay invisible.
+- Unblank: `printf '\033[13]' > /dev/tty1`.
+- Disable the timer: `printf '\033[9;0]' > /dev/tty1`. `nx-stop` does this.
+- `consoleblank=0` on the kernel command line covers boot only.
+- `/sys/class/graphics/fb0/blank` reads empty on this kernel, so it cannot show the
+  blank state. Unblanking through that file restarts the timer.
+
 There is no touchscreen. `/dev/input` and `/proc/bus/input/devices` are empty, no
 touch driver loads, no touch controller answers on any I2C bus, and the DTB has no
 touch node. The `QWS_MOUSE_PROTO=tslib:event0` in nx.service is INIT's generic
@@ -266,8 +279,16 @@ Backlight has no `/sys/class/backlight` entry and no `pwm-backlight` node; the
 three i.MX PWM channels are unused. The PIC32 drives the panel instead. Value
 `0x4030` is the brightness at ambient 0 and `0x4031` the brightness at ambient
 10000, both 0..10000; `0x500b` is the ambient reading. Set both to the same value
-for fixed brightness, or max above min for automatic. To clear the screen to
-black, write zeros to fb0; `./pm3.py blank-screen` does that.
+for fixed brightness, or max above min for automatic. `./pm3.py brightness <n>`
+pins both to a fixed level; bare `./pm3.py brightness` reads min/max/ambient. In a
+dim room the auto curve drops the panel near-dark, which looks like the screen
+turning off. Values reset on power-cycle. nx writes them once at startup
+(`BackLightStartup()` in `opscript.nxs`: min 100, max 15000, above the 10000 that
+its `BackLightFull()` writes), and they stay after nx stops. nx has no idle
+dimming on this unit (its idle-backlight parameters 50332/50333 are unset), so
+only the ambient reading brightens the panel. At ambient 10 that curve gives
+about 115, near black. To clear the screen to black, write zeros to fb0;
+`./pm3.py blank-screen` does that.
 
 ## Audio and buzzer
 
@@ -401,6 +422,23 @@ There is a second watchdog: the i.MX6 SoC's own `imx2-wdt` (about 10 s), which
 systemd feeds through its `RuntimeWatchdogSec` setting. systemd keeps feeding it as
 long as it runs, so stopping nx does not trip it. Only the external PIC32 watchdog
 bites when nx stops, which is why `watchdog 0` is the one you need.
+
+nx drives the PIC32 watchdog from three parameters in `NxParam.dat` (inside the
+`.p72` parameter archive; values on this unit): 10017 "Watchdog time" = 60, 10018
+"Watchdog time after application shutdown" = 250, 10041 "Boot watchdog time" =
+255. On start it writes `0x4003` = 60 and logs `Watchdog started (60s)` to the
+journal. It feeds by rewriting `0x4003` with the same value; there is no separate
+kick key. 10041 = 255 means nx never writes the boot timeout `0x4004`, which reads
+60 here. Per the disassembly, nx feeds every third of the timeout, writes 10018 on
+its own shutdown path, and with 10017 = 0 writes `0x4003` = 0 and never feeds.
+None of those three was seen live, and `0x4000` reads a constant 20 whether the
+watchdog is armed or not.
+
+`systemctl stop nx` leaves the last value (60 s) armed, so the unit reboots a
+minute later unless you write 0. `NxExe watchdog 0` does not help while nx runs:
+NxExe opens the PIC32 itself, finds the port held, prints `PIC write error (set
+timeout failed)`, and exits 1. Write 0 over IPP after nx has stopped, as
+`./pm3.py nx-stop` does.
 
 The PIC32 is a PIC32MX795, per nx's `spic/pic32mx795` driver. Firmware identity
 (keys `c000`/`c001`): app `PROXmobil3 PIC32 / PM3-P32` rev 0.20 (Apr 2017),

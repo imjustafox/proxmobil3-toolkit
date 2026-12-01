@@ -247,6 +247,38 @@ def cmd_pic_raw(args):
     print(fmt(r) if r else "no reply")
 
 
+def pic_read(s, key):
+    """Read a PIC32 u16 value, retrying dropped frames. None if it never replies."""
+    for _ in range(4):
+        r = s.request(0x02, struct.pack(">H", key), timeout=1.2)
+        if r:
+            return decode_value("u16", r["data"])
+    return None
+
+
+def brightness_level(arg):
+    v = int(arg)
+    if not 0 <= v <= 10000:
+        raise argparse.ArgumentTypeError("level must be 0-10000")
+    return v
+
+
+def cmd_brightness(args):
+    with SshSerial(PIC32_TTY) as s:
+        time.sleep(0.4)  # let the serial bridge come up; the first frame can drop
+        if args.level is None:
+            vals = ["?" if v is None else v for v in (pic_read(s, k) for k in (0x4030, 0x4031, 0x500B))]
+            print("min={} max={} ambient={}".format(*vals))
+            return
+        for _ in range(3):
+            s.request(0x04, struct.pack(">HH", 0x4030, args.level), timeout=1.0)
+            s.request(0x04, struct.pack(">HH", 0x4031, args.level), timeout=1.0)
+            if pic_read(s, 0x4030) == pic_read(s, 0x4031) == args.level:
+                print(f"brightness {args.level} (0x4030=0x4031={args.level})")
+                return
+    sys.exit(f"brightness {args.level} did not land")
+
+
 # --- cVEND -----------------------------------------------------------------
 
 CARD_FUNCS = {"vdvka": 4, "mifare": 5, "iso": 6, "desfire": 7,
@@ -662,14 +694,17 @@ def cmd_play(args):
 # --- system ----------------------------------------------------------------
 
 def cmd_nx_stop(args):
-    # Ask nx to disable the watchdog first, while nx is still running and owns
-    # the PIC32 port. If this is interrupted, the unit is either still running nx
-    # or already has the watchdog off. The IPP write below is a fallback and is
-    # only opened after nx has stopped.
-    rc = ssh("NxExe watchdog 0 2>/dev/null; systemctl stop nx; systemctl stop init-abtproxy")
+    # The stop leaves 60 s armed, so the IPP write below is what disables the watchdog.
+    # The ESC[9;0] undoes the 15-min console blank Qt arms on exit (INTERFACE.md).
+    rc = ssh("systemctl stop nx; systemctl stop init-abtproxy; r=$?; "
+             "printf '\\033[9;0]' > /dev/tty1; exit $r")
     with SshSerial(PIC32_TTY) as s:
-        s.request(0x04, struct.pack(">HH", 0x4003, 0))  # ValueWrite watchdog timeout = 0
-    sys.exit(rc)
+        time.sleep(0.4)  # let the serial bridge come up; the first frame can drop
+        for _ in range(3):
+            s.request(0x04, struct.pack(">HH", 0x4003, 0), timeout=1.0)  # ValueWrite watchdog timeout = 0
+            if pic_read(s, 0x4003) == 0:
+                sys.exit(rc)
+    sys.exit("watchdog 0x4003 is still armed; the unit reboots within 60 s")
 
 
 def cmd_nx_start(args):
@@ -709,6 +744,9 @@ def main():
     p.add_argument("type", help="message type byte in hex, e.g. 02")
     p.add_argument("data", nargs="?", default="", help="payload as hex, e.g. 5040 (default: none)")
     p.set_defaults(fn=cmd_pic_raw)
+    p = sp.add_parser("brightness", help="pin a fixed backlight level 0-10000 (PIC32 0x4030/0x4031), or read current")
+    p.add_argument("level", nargs="?", type=brightness_level, help="0-10000; sets min=max for a fixed brightness. omit to read min/max/ambient")
+    p.set_defaults(fn=cmd_brightness)
     p = sp.add_parser("amp", help="switch the external audio power amp (PIC32 0x07E0) on/off, or read its state")
     p.add_argument("state", choices=["on", "off", "status"], help="on, off, or status")
     p.set_defaults(fn=cmd_amp)
