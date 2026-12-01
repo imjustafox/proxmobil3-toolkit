@@ -147,20 +147,34 @@ transaction success", which is consistent with this being the fare/token record.
 
 ### `0xBE` unhandled card: the UID carrier
 
-For card types not enabled (the standalone case), each card arrives as `0xBE`:
+For card types not enabled (the standalone case), each card arrives as `0xBE`,
+with the fields at fixed offsets whatever the card:
 
 ```
-00        status (card present)
-0c        length
-00x9      reserved
-04 50 67 0a 81 22 90   7-byte ISO14443A UID (NXP cards start 0x04)
-44 03     ATQA (~0x0344, typical of DESFire)
+0      status (00 = card present)
+1      card class, as seen: 02 ISO14443-4A, 06 MIFARE Classic, 0c DESFire
+2-7    zero
+8-17   UID, right-aligned in a 10-byte field
+18-19  ATQA, u16 little-endian
+20     SAK
+21-    ISO14443-4 only: the ATS, starting with its length byte; zero-padded after
 ```
 
-The UID reliably starts at the first `0x04` byte in the payload. `pm3.py`'s
-`_find_uid()` scans for that. For enabled card types the UID instead comes in a
-`0xD5` (card in/out) or `0xB1` (ISO14443A read) frame. See `INTERFACE.md` for
-those.
+A captured DESFire frame. It ends after the ATQA with no SAK byte; whether the
+capture was trimmed is unknown.
+
+```
+00                     status (card present)
+0c                     card class (DESFire)
+00 x9                  zero
+04 50 67 0a 81 22 90   7-byte UID (NXP cards start 0x04)
+44 03                  ATQA 0x0344, typical of DESFire
+```
+
+ATQA bits 7-6 give the UID length (4, 7 or 10 bytes), so a UID with a zero first
+or last byte still decodes. `pm3.py`'s `parse_card_be()` reads it this way. For
+enabled card types the UID instead comes in a `0xD5` (card in/out) or `0xB1`
+(ISO14443A read) frame. See `INTERFACE.md` for those.
 
 ### Reading UIDs
 

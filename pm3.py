@@ -396,6 +396,29 @@ def cmd_barcode(args):
         sys.exit(f"scanner link closed (ssh exit {rc})")
 
 
+# --- LEDs ------------------------------------------------------------------
+
+LED_BITS = {"off": 0x00, "nfc": 0xC0}
+
+
+def led_bitmap(arg):
+    if arg.lower() in LED_BITS:
+        return LED_BITS[arg.lower()]
+    v = int(arg, 16)
+    if not 0 <= v <= 0xFFFFFFFF:
+        raise ValueError(arg)
+    return v
+
+
+def cmd_leds(args):
+    with SshSerial(CVEND_TTY) as s:
+        # u32 payload sent a few times: a shorter frame is ignored and one can drop.
+        for _ in range(4):
+            s.send(0x20, struct.pack(">I", args.bitmap))
+            time.sleep(0.1)
+    print(f"leds 0x{args.bitmap:08x}")
+
+
 def _find_uid(d: bytes):
     """Find a 7-byte ISO14443A UID in a payload by its NXP prefix (0x04).
 
@@ -405,6 +428,21 @@ def _find_uid(d: bytes):
         if d[i] == 0x04:
             return ":".join(f"{b:02X}" for b in d[i:i + 7])
     return None
+
+
+def parse_card_be(d: bytes):
+    """Decode a 0xBE UnhandledCard payload to hex strings {uid, atqa, sak, ats}.
+
+    Fixed-offset layout, see docs/reversing-nx.md."""
+    if len(d) < 20:
+        return None
+    atqa = int.from_bytes(d[18:20], "little")
+    n = {0: 4, 1: 7, 2: 10}.get((atqa >> 6) & 3)  # ISO14443-3 UID size bits
+    if n is None:
+        return None
+    sak = f"{d[20]:02x}" if len(d) > 20 else ""
+    ats = d[21:21 + d[21]].hex() if len(d) > 21 else ""
+    return {"uid": d[18 - n:18].hex(), "atqa": f"{atqa:04x}", "sak": sak, "ats": ats}
 
 
 def decode_event(f):
@@ -419,8 +457,15 @@ def decode_event(f):
         if d[:1] == b"\x01":
             return "CARD OUT"
     if t == 0xBE:  # UnhandledCard: UID present even for non-enabled card types
-        uid = _find_uid(d)
-        return "UNHANDLED card uid=" + uid if uid else "UNHANDLED card " + d.hex()
+        p = parse_card_be(d)
+        if not p:
+            return "UNHANDLED card " + d.hex()
+        out = f"UNHANDLED card uid={p['uid']} atqa={p['atqa']}"
+        if p["sak"]:
+            out += f" sak={p['sak']}"
+        if p["ats"]:
+            out += f" ats={p['ats']}"
+        return out
     if t in (0xB1, 0xB9):  # 14443A / DESFire card read (UID at offset 2)
         uid = _find_uid(d)
         return ("14443A" if t == 0xB1 else "DESFire") + " card uid=" + (uid or d.hex())
@@ -759,6 +804,9 @@ def main():
     p = sp.add_parser("barcode", help="read the ttyUSB0 barcode scanner (raw; nx must be stopped)")
     p.add_argument("--all", action="store_true", help="turn on AIM ID and every symbology, label each scan by type, and restore both on exit")
     p.set_defaults(fn=cmd_barcode)
+    p = sp.add_parser("leds", help="light the cVEND LEDs (0x20); 'nfc' lights the front NFC logo, 'off' clears")
+    p.add_argument("bitmap", type=led_bitmap, help="'nfc' (0xC0 NFC logo), 'off', or a raw bitmap in hex")
+    p.set_defaults(fn=cmd_leds)
     p = sp.add_parser("play", help="play a WAV through the Line-Out speaker (enables the PIC32 power amp first; no nx needed)")
     p.add_argument("file", help="local .wav file (copied to the unit, then aplay'd)")
     p.add_argument("--no-amp", action="store_true",
