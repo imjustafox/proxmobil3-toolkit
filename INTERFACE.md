@@ -343,12 +343,37 @@ a PIC32 sniff caught the one-time `0x07E0 = 1`.
 
 `/dev/ttyUSB0` (FTDI), 115200 8N1 raw. Present a 1D/2D/QR code and the decoded
 text appears on the port with no terminator or delimiter. Split scans by an idle
-gap, flushing after about 50 ms of silence. Reliable and re-scannable.
+gap, flushing after about 50 ms of silence. Reliable and re-scannable. QR codes it
+misses are at its physical read limit (density, focus, glare, or Micro-QR), not a
+config setting.
 
 ```
 stty -F /dev/ttyUSB0 115200 cs8 -cstopb -parenb -ixon raw -echo
 ```
 To quiet the aimer on a Code CR8200: `echo -e "CDOPPMD0\r\n" > /dev/ttyUSB0`.
+
+The CR8200 takes text commands ending in CR LF, in the format of Code's
+[Configuration Control Document](https://wiki.pm3.dev/_media/0:cr8200-configuration-control-document.pdf)
+(D044337). The scan modes are on the [wiki barcode page](https://wiki.pm3.dev/barcode).
+A command is category, sub-category, action, parameter, value: `SYQRCOPEN1` is
+symbology `SY`, QR `QRCO`, action `P`, enable `EN`, value 1. On this unit:
+
+- `P` changes a setting until power-cycle; `S` also saves it. `G` reads it back as
+  XML: `CDOPGAS` returns `<CD><OP AS="0" /></CD>`. `CFG` returns every current
+  setting in one XML reply.
+- A successful `P` write sends no reply. A rejected command replies
+  `Cmd err (-N) - <command>`: `-19` for a symbology the unit lacks (`A2O5`, or
+  enabling `GOCO`), `-6` for the `C` action (reset to saved), which this firmware
+  does not support, `CFC` included.
+- `CDOPPAS1` prefixes each scan with its AIM ID (ISO/IEC 15424): `]`, a symbology
+  character, and a modifier. Default 0.
+- nx at startup turns off Data Matrix, GS1 DataBar, Interleaved 2 of 5, PDF417
+  and UPC/EAN, but leaves AIM ID as it finds it, so an AIM ID left on stays on
+  under nx until power-cycle.
+
+`./pm3.py barcode` prints each scan. `--all` reads `CFG`, turns on AIM ID and every
+disabled symbology with `P`, labels each scan by type, and turns back off what it
+turned on when it exits.
 
 ## PIC32 controller and sensors
 
